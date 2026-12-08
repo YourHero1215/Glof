@@ -67,6 +67,7 @@ interface GolfViewportProps {
   omniPlayers?: OmniUserPlayer[];
   localPlayerId?: string;
   onBallPositionTick?: (ball: BallState) => void;
+  onTriggerSwing?: () => void;
 }
 
 // Pre-allocated scratch math helpers (zero GC inside animation loop)
@@ -108,6 +109,7 @@ export const GolfViewport: React.FC<GolfViewportProps> = ({
   omniPlayers = [],
   localPlayerId,
   onBallPositionTick,
+  onTriggerSwing,
 }) => {
   const mountRef = useRef<HTMLDivElement>(null);
 
@@ -128,6 +130,7 @@ export const GolfViewport: React.FC<GolfViewportProps> = ({
     omniPlayers,
     localPlayerId,
     onBallPositionTick,
+    onTriggerSwing,
   });
 
   propsRef.current = {
@@ -146,6 +149,7 @@ export const GolfViewport: React.FC<GolfViewportProps> = ({
     omniPlayers,
     localPlayerId,
     onBallPositionTick,
+    onTriggerSwing,
   };
 
   // Scene object refs for reactive rebuilds without tearing down renderer
@@ -875,6 +879,7 @@ export const GolfViewport: React.FC<GolfViewportProps> = ({
       isPointerDown = true;
       lastPointerX = e.clientX;
       const p = propsRef.current;
+      renderer.domElement.requestPointerLock().catch(() => {});
 
       if (p.isEditorMode && e.button === 0 && !e.shiftKey) {
         const hit = raycastTerrain(e.clientX, e.clientY);
@@ -882,8 +887,9 @@ export const GolfViewport: React.FC<GolfViewportProps> = ({
           controls.enabled = false;
           applyEditorBrushAt(hit.x, hit.z);
         }
-      } else if (!p.isEditorMode && p.cameraMode !== 'free' && e.button === 0) {
+      } else if (!p.isEditorMode && e.button === 0) {
         isDraggingAim = true;
+        p.onTriggerSwing?.();
       }
     };
 
@@ -914,10 +920,11 @@ export const GolfViewport: React.FC<GolfViewportProps> = ({
       }
 
       brushCursor.visible = false;
-      if (isDraggingAim && p.onAimChange && !ballRef.current.isMoving) {
-        const dx = e.clientX - lastPointerX;
+      const isLocked = document.pointerLockElement === renderer.domElement;
+      if ((isLocked || isDraggingAim) && p.onAimChange && !ballRef.current.isMoving) {
+        const dx = isLocked ? e.movementX : e.clientX - lastPointerX;
         lastPointerX = e.clientX;
-        p.onAimChange(p.swingParams.aimAzimuthRad + dx * 0.0045);
+        p.onAimChange(p.swingParams.aimAzimuthRad + dx * 0.0035);
       }
     };
 

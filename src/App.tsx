@@ -133,6 +133,17 @@ export default function App() {
 
   const [cameraMode, setCameraMode] = useState<CameraMode>('follow');
   const [showGreenGrid, setShowGreenGrid] = useState(false);
+  const [swingPhase, setSwingPhase] = useState<'idle' | 'power_up' | 'timing_down'>('idle');
+  const [powerCursor, setPowerCursor] = useState(0);
+  const [timingCursor, setTimingCursor] = useState(0);
+  const [controlsCollapsed, setControlsCollapsed] = useState(false);
+
+  const swingMeterRef = useRef({
+    phase: 'idle' as 'idle' | 'power_up' | 'timing_down',
+    power: 0,
+    timing: 0,
+    dir: 1,
+  });
 
   const [swingParams, setSwingParams] = useState<SwingParameters>(() => ({
     clubId: '1W',
@@ -425,6 +436,79 @@ export default function App() {
     [isEditorMode, localPlayerId, omniRoom, swingParams, weather],
   );
 
+  // Swing meter loop & trigger handler
+  useEffect(() => {
+    if (swingPhase === 'idle') return;
+    let raf = 0;
+    let lastTime = performance.now();
+
+    const step = (now: number) => {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      const m = swingMeterRef.current;
+
+      if (m.phase === 'power_up') {
+        m.power += m.dir * dt * 1.15;
+        if (m.power >= 1.04) {
+          m.power = 1.04;
+          m.dir = -1;
+        } else if (m.power <= 0.15 && m.dir < 0) {
+          m.phase = 'idle';
+          m.power = 0;
+          swingMeterRef.current = m;
+          setSwingPhase('idle');
+          setPowerCursor(0);
+          return;
+        }
+        setPowerCursor(m.power);
+      } else if (m.phase === 'timing_down') {
+        m.timing -= dt * 1.55;
+        if (m.timing <= -0.35) {
+          const pwr = Math.max(0.2, Math.min(1.04, m.power));
+          const err = Math.max(-1, Math.min(1, m.timing * 2.5));
+          m.phase = 'idle';
+          swingMeterRef.current = m;
+          setSwingPhase('idle');
+          handleExecuteSwing(pwr, err);
+          return;
+        }
+        setTimingCursor(m.timing);
+      }
+      raf = requestAnimationFrame(step);
+    };
+
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [swingPhase, handleExecuteSwing]);
+
+  const handleTriggerSwing = useCallback(() => {
+    if (ballRef.current.isMoving || isEditorMode) return;
+    if (omniRoom && omniRoom.activePlayerId !== localPlayerId) return;
+
+    const m = swingMeterRef.current;
+    if (m.phase === 'idle') {
+      m.phase = 'power_up';
+      m.power = 0.08;
+      m.dir = 1;
+      swingMeterRef.current = m;
+      setPowerCursor(0.08);
+      setSwingPhase('power_up');
+    } else if (m.phase === 'power_up') {
+      m.phase = 'timing_down';
+      m.timing = m.power;
+      swingMeterRef.current = m;
+      setTimingCursor(m.power);
+      setSwingPhase('timing_down');
+    } else if (m.phase === 'timing_down') {
+      const pwr = Math.max(0.15, Math.min(1.04, m.power));
+      const timingError = Math.max(-1, Math.min(1, m.timing * 3.1));
+      m.phase = 'idle';
+      swingMeterRef.current = m;
+      setSwingPhase('idle');
+      handleExecuteSwing(pwr, timingError);
+    }
+  }, [isEditorMode, localPlayerId, omniRoom, handleExecuteSwing]);
+
   // Frame-by-frame physics stepper called by GolfViewport's animation loop
   const lastStepTimeRef = useRef<number>(performance.now());
   const handleBallPositionTick = useCallback(
@@ -698,6 +782,7 @@ export default function App() {
         omniPlayers={omniRoom?.players}
         localPlayerId={localPlayerId}
         onBallPositionTick={handleBallPositionTick}
+        onTriggerSwing={handleTriggerSwing}
       />
 
       {/* Top HUD */}
@@ -793,6 +878,10 @@ export default function App() {
           isBallMoving={ballMovingUi}
           ballMotionState={ballMotionState}
           isTurnLocked={Boolean(omniRoom && omniRoom.activePlayerId !== localPlayerId)}
+          swingPhase={swingPhase}
+          powerCursor={powerCursor}
+          timingCursor={timingCursor}
+          collapsed={controlsCollapsed}
           onChangeParams={(next) => {
             setSwingParams(next);
             const c = getClubById(next.clubId);
@@ -802,7 +891,8 @@ export default function App() {
           }}
           onCameraChange={setCameraMode}
           onToggleGreenGrid={() => setShowGreenGrid((v) => !v)}
-          onExecuteSwing={handleExecuteSwing}
+          onTriggerSwing={handleTriggerSwing}
+          onToggleCollapse={() => setControlsCollapsed((v) => !v)}
         />
       )}
 
