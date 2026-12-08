@@ -51,7 +51,12 @@ export interface WeatherParams {
 }
 
 export type ClubId =
+  | '1W_BOMB'
+  | '1W_PRO'
   | '1W'
+  | '1W_DRAW'
+  | '1W_HIGH'
+  | '1W_MINI'
   | '3W'
   | '3H'
   | '4I'

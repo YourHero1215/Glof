@@ -1,4 +1,5 @@
 import { ClubId, WeatherPreset } from '../types/golf';
+import { getClubById } from './clubs';
 
 class GolfAudioEngine {
   private ctx: AudioContext | null = null;
@@ -95,7 +96,8 @@ class GolfAudioEngine {
     }
 
     // Titanium driver ping vs forged iron compression click
-    const isWood = clubId === '1W' || clubId === '3W' || clubId === '3H';
+    const clubSpec = getClubById(clubId);
+    const isWood = clubSpec.headStyle === 'driver' || clubSpec.headStyle === 'wood' || clubId === '3H';
     const baseFreq = isWood ? 880 - Math.abs(qualityOffset) * 180 : 540 - Math.abs(qualityOffset) * 120;
 
     // Metallic body resonance

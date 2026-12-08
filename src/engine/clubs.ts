@@ -2,9 +2,37 @@ import { ClubId, ClubSpec, TerrainSurface } from '../types/golf';
 
 export const CLUB_BAG: ClubSpec[] = [
   {
+    id: '1W_BOMB',
+    name: 'Tour Bomber Driver 8.5°',
+    shortName: '8.5° Bomber',
+    category: 'wood',
+    loftDeg: 8.5,
+    clubSpeedMph: 118,
+    smashFactor: 1.50,
+    baseBackspinRpm: 2100,
+    spinLoftFactor: 160,
+    forgiveness: 0.65,
+    typicalCarryYds: 295,
+    headStyle: 'driver',
+  },
+  {
+    id: '1W_PRO',
+    name: 'Tour Pro Driver 9.5°',
+    shortName: '9.5° Pro',
+    category: 'wood',
+    loftDeg: 9.5,
+    clubSpeedMph: 115,
+    smashFactor: 1.49,
+    baseBackspinRpm: 2350,
+    spinLoftFactor: 172,
+    forgiveness: 0.72,
+    typicalCarryYds: 284,
+    headStyle: 'driver',
+  },
+  {
     id: '1W',
-    name: 'Driver 10.5°',
-    shortName: '1W',
+    name: 'Standard Driver 10.5°',
+    shortName: '10.5° Standard',
     category: 'wood',
     loftDeg: 10.5,
     clubSpeedMph: 112,
@@ -13,6 +41,48 @@ export const CLUB_BAG: ClubSpec[] = [
     spinLoftFactor: 185,
     forgiveness: 0.78,
     typicalCarryYds: 274,
+    headStyle: 'driver',
+  },
+  {
+    id: '1W_DRAW',
+    name: 'Draw-Biased Driver 10.5°',
+    shortName: '10.5° Draw',
+    category: 'wood',
+    loftDeg: 10.5,
+    clubSpeedMph: 110,
+    smashFactor: 1.47,
+    baseBackspinRpm: 2650,
+    spinLoftFactor: 190,
+    forgiveness: 0.86,
+    typicalCarryYds: 268,
+    headStyle: 'driver',
+  },
+  {
+    id: '1W_HIGH',
+    name: 'High-Launch Driver 12.0°',
+    shortName: '12° High Launch',
+    category: 'wood',
+    loftDeg: 12.0,
+    clubSpeedMph: 106,
+    smashFactor: 1.45,
+    baseBackspinRpm: 2900,
+    spinLoftFactor: 205,
+    forgiveness: 0.92,
+    typicalCarryYds: 255,
+    headStyle: 'driver',
+  },
+  {
+    id: '1W_MINI',
+    name: 'Compact Mini Driver 13.5°',
+    shortName: '13.5° Mini',
+    category: 'wood',
+    loftDeg: 13.5,
+    clubSpeedMph: 102,
+    smashFactor: 1.42,
+    baseBackspinRpm: 3200,
+    spinLoftFactor: 220,
+    forgiveness: 0.95,
+    typicalCarryYds: 240,
     headStyle: 'driver',
   },
   {
@@ -172,7 +242,7 @@ export const CLUB_BAG: ClubSpec[] = [
 ];
 
 export function getClubById(id: ClubId): ClubSpec {
-  return CLUB_BAG.find((c) => c.id === id) ?? CLUB_BAG[0];
+  return CLUB_BAG.find((c) => c.id === id) ?? CLUB_BAG[2];
 }
 
 export function recommendClub(distanceYards: number, lie: TerrainSurface): ClubId {
@@ -187,7 +257,7 @@ export function recommendClub(distanceYards: number, lie: TerrainSurface): ClubI
 
   for (let i = 0; i < CLUB_BAG.length - 1; i++) {
     const club = CLUB_BAG[i];
-    if (club.id === '1W' && lie !== 'tee') continue;
+    if (club.headStyle === 'driver' && lie !== 'tee') continue;
     if (effectiveNeeded >= club.typicalCarryYds * 0.94) {
       return club.id;
     }

@@ -608,15 +608,27 @@ export const GolfViewport: React.FC<GolfViewportProps> = ({
     const aimLine = new THREE.Line(
       aimGeo,
       new THREE.LineDashedMaterial({
-        color: 0xfbbf24,
-        dashSize: 0.6,
-        gapSize: 0.35,
+        color: 0x00f3ff,
+        dashSize: 0.8,
+        gapSize: 0.3,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.98,
       }),
     );
     aimLine.frustumCulled = false;
     scene.add(aimLine);
+
+    const landingRingGeo = new THREE.RingGeometry(0.35, 0.5, 32);
+    landingRingGeo.rotateX(-Math.PI / 2);
+    const landingRingMat = new THREE.MeshBasicMaterial({
+      color: 0x00f3ff,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.92,
+    });
+    const landingRing = new THREE.Mesh(landingRingGeo, landingRingMat);
+    landingRing.visible = false;
+    scene.add(landingRing);
 
     // Active 3D Golf Club Holder
     const clubAnchor = new THREE.Group();
@@ -1026,7 +1038,9 @@ export const GolfViewport: React.FC<GolfViewportProps> = ({
 
       // Update ball mesh & grounded shadow
       const groundY = sampleTerrainHeight(p.course, ball.x, ball.z);
-      const isOnTee = !ball.isMoving && ball.lie === 'tee' && p.swingParams.clubId === '1W';
+      const activeClubSpec = getClubById(p.swingParams.clubId);
+      const isDriver = activeClubSpec.headStyle === 'driver';
+      const isOnTee = !ball.isMoving && ball.lie === 'tee' && isDriver;
       const teeOffset = isOnTee ? 0.055 : 0;
       ballMesh.position.set(ball.x, ball.y + 0.068 + teeOffset, ball.z);
       if (ball.isMoving) {
@@ -1074,8 +1088,18 @@ export const GolfViewport: React.FC<GolfViewportProps> = ({
         aimGeo.setDrawRange(0, count);
         aimLine.computeLineDistances();
         aimLine.visible = true;
+
+        if (count > 0) {
+          const lastPt = arcPts[count - 1];
+          const landH = sampleTerrainHeight(p.course, lastPt.x, lastPt.z);
+          landingRing.position.set(lastPt.x, landH + 0.05, lastPt.z);
+          landingRing.visible = true;
+        } else {
+          landingRing.visible = false;
+        }
       } else {
         aimLine.visible = false;
+        landingRing.visible = false;
       }
 
       // 3D Club address & swing kinematics
@@ -1088,7 +1112,7 @@ export const GolfViewport: React.FC<GolfViewportProps> = ({
         const sideOffset = -0.32;
         const gripX = ball.x - aimCos * sideOffset - aimSin * 0.06;
         const gripZ = ball.z - aimSin * sideOffset + aimCos * 0.06;
-        const clubLen = p.swingParams.clubId === '1W' ? 1.12 : p.swingParams.clubId === 'PT' ? 0.88 : 0.96;
+        const clubLen = isDriver ? 1.12 : p.swingParams.clubId === 'PT' ? 0.88 : 0.96;
         clubAnchor.position.set(gripX, ball.y + clubLen * 0.86, gripZ);
         clubAnchor.rotation.set(0, -p.swingParams.aimAzimuthRad, 0);
 
