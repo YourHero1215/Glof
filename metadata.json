@@ -1,0 +1,6 @@
+{
+  "name": "Glof",
+  "description": "Photorealistic 3D golf simulator with aerodynamic ball physics, elevation terrain, dynamic weather, custom course editor, and OmniUser Mode.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
