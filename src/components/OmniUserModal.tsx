@@ -22,6 +22,7 @@ interface OmniUserModalProps {
   onSendChat: (text: string) => void;
   onLeaveRoom: () => void;
   errorMsg?: string | null;
+  isConnecting?: boolean;
 }
 
 export const OmniUserModal: React.FC<OmniUserModalProps> = ({
@@ -37,6 +38,7 @@ export const OmniUserModal: React.FC<OmniUserModalProps> = ({
   onSendChat,
   onLeaveRoom,
   errorMsg,
+  isConnecting = false,
 }) => {
   const [playerName, setPlayerName] = useState('Golfer');
   const [joinCode, setJoinCode] = useState('');
@@ -48,12 +50,21 @@ export const OmniUserModal: React.FC<OmniUserModalProps> = ({
 
   useEffect(() => {
     if (!isOpen || room) return;
-    fetch('/api/rooms')
-      .then((r) => r.json())
-      .then((data) => {
-        if (Array.isArray(data)) setPublicRooms(data);
-      })
-      .catch(() => {});
+    let cancelled = false;
+    const loadRooms = () => {
+      fetch('/api/rooms', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : []))
+        .then((data) => {
+          if (!cancelled && Array.isArray(data)) setPublicRooms(data);
+        })
+        .catch(() => {});
+    };
+    loadRooms();
+    const timer = window.setInterval(loadRooms, 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, [isOpen, room]);
 
   if (!isOpen) return null;
@@ -148,9 +159,10 @@ export const OmniUserModal: React.FC<OmniUserModalProps> = ({
                   onClick={() =>
                     onCreateRoom(playerName.trim() || 'Player', selectedCourseIds)
                   }
-                  className="w-full rounded-xl bg-emerald-500 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 transition-colors cursor-pointer"
+                  disabled={isConnecting}
+                  className="w-full rounded-xl bg-emerald-500 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition-colors cursor-pointer"
                 >
-                  Create OmniUser Room
+                  {isConnecting ? 'Connecting to OmniUser...' : 'Create OmniUser Room'}
                 </button>
               </div>
 
@@ -176,10 +188,11 @@ export const OmniUserModal: React.FC<OmniUserModalProps> = ({
                       {publicRooms.map((r) => (
                         <button
                           key={r.code}
+                          disabled={isConnecting}
                           onClick={() =>
                             onJoinRoom(r.code, playerName.trim() || 'Golfer')
                           }
-                          className="flex w-full items-center justify-between rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-800 cursor-pointer"
+                          className="flex w-full items-center justify-between rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
                         >
                           <span className="font-mono-tabular font-semibold text-sky-400">
                             {r.code}
@@ -197,10 +210,10 @@ export const OmniUserModal: React.FC<OmniUserModalProps> = ({
                     joinCode.trim() &&
                     onJoinRoom(joinCode.trim(), playerName.trim() || 'Golfer')
                   }
-                  disabled={!joinCode.trim()}
+                  disabled={!joinCode.trim() || isConnecting}
                   className="w-full rounded-xl bg-sky-500 py-2.5 text-xs font-bold text-slate-950 hover:bg-sky-400 disabled:opacity-40 transition-colors cursor-pointer"
                 >
-                  Join Room
+                  {isConnecting ? 'Connecting...' : 'Join Room'}
                 </button>
               </div>
             </div>

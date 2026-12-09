@@ -27,6 +27,7 @@ import {
   stepBallPhysics,
 } from './engine/physics';
 import { golfAudio } from './engine/audio';
+import { OmniUserClient } from './engine/omniTransport';
 import { ActiveSwingAnim, GolfViewport } from './components/GolfViewport';
 import { TopHud } from './components/TopHud';
 import { SwingDock } from './components/SwingDock';
@@ -171,7 +172,13 @@ export default function App() {
   const [omniRoom, setOmniRoom] = useState<OmniUserRoomState | null>(null);
   const [localPlayerId, setLocalPlayerId] = useState<string | undefined>(undefined);
   const [omniError, setOmniError] = useState<string | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
+  const [omniConnecting, setOmniConnecting] = useState(false);
+  const omniClientRef = useRef<OmniUserClient | null>(null);
+  const localPlayerIdRef = useRef<string | undefined>(undefined);
+  const allCoursesRef = useRef<CourseData[]>(allCourses);
+  allCoursesRef.current = allCourses;
+  const activeCourseRef = useRef<CourseData>(activeCourse);
+  activeCourseRef.current = activeCourse;
 
   // Sync custom courses with server on mount
   useEffect(() => {
@@ -249,112 +256,122 @@ export default function App() {
     [allCourses, resetToCourseTee],
   );
 
-  // Connect WebSocket for OmniUser Mode
-  const ensureWebSocket = useCallback((): Promise<WebSocket> => {
-    return new Promise((resolve, reject) => {
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        resolve(wsRef.current);
-        return;
-      }
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws/omniuser`);
-      wsRef.current = ws;
+  // Connect resilient OmniUser transport (WebSocket primary + automatic HTTP/SSE fallback)
+  const ensureOmniClient = useCallback(async (): Promise<OmniUserClient> => {
+    setOmniError(null);
+    if (omniClientRef.current && omniClientRef.current.isConnected()) {
+      return omniClientRef.current;
+    }
 
-      ws.onopen = () => {
-        setOmniError(null);
-        resolve(ws);
-      };
+    if (omniClientRef.current) {
+      omniClientRef.current.close();
+      omniClientRef.current = null;
+    }
 
-      ws.onerror = () => {
-        setOmniError('Unable to connect to OmniUser server.');
-        reject(new Error('WS error'));
-      };
-
-      ws.onmessage = (evt) => {
-        try {
-          const msg = JSON.parse(evt.data);
-          if (msg.type === 'error') {
-            setOmniError(msg.message || 'OmniUser error');
-          } else if (msg.type === 'joined') {
-            setLocalPlayerId(msg.playerId);
-            const r = msg.room as OmniUserRoomState;
-            setOmniRoom(r);
-            setOmniError(null);
-            const cid = r.courseIds[r.currentHoleIndex];
-            const c = allCourses.find((x) => x.id === cid) ?? BUILTIN_COURSES[0];
-            setActiveCourseId(c.id);
-            resetToCourseTee(c, true);
-            setWeather(r.weather);
-            setWind(r.wind);
-          } else if (msg.type === 'room_state') {
-            const r = msg.room as OmniUserRoomState;
-            setOmniRoom((prev) => {
-              if (prev && prev.currentHoleIndex !== r.currentHoleIndex) {
-                const cid = r.courseIds[r.currentHoleIndex];
-                const c = allCourses.find((x) => x.id === cid) ?? BUILTIN_COURSES[0];
-                setActiveCourseId(c.id);
-                resetToCourseTee(c, true);
-              }
-              return r;
-            });
-            setWeather(r.weather);
-            setWind(r.wind);
-          } else if (msg.type === 'shot_event') {
-            const shot = msg.shot as OmniUserShotEvent;
-            // If a remote OmniUser player shot, animate their ball live in 3D!
-            setLocalPlayerId((myId) => {
-              if (shot.playerId !== myId) {
-                const startLie = sampleSurfaceType(
-                  activeCourse,
-                  shot.startPos.x,
-                  shot.startPos.z,
-                );
-                const launch = computeLaunchFromSwing(shot.swing, startLie, shot.weather);
-                ballRef.current = {
-                  x: shot.startPos.x,
-                  y: shot.startPos.y,
-                  z: shot.startPos.z,
-                  vx: launch.vx,
-                  vy: launch.vy,
-                  vz: launch.vz,
-                  backspinRpm: launch.backspinRpm,
-                  sidespinRpm: launch.sidespinRpm,
-                  isMoving: true,
-                  isAirborne: shot.swing.clubId !== 'PT',
-                  inCup: false,
-                  inWater: false,
-                  lie: startLie,
-                  lastSafeX: shot.startPos.x,
-                  lastSafeZ: shot.startPos.z,
-                  trail: [{ ...shot.startPos }],
-                  apexMeters: 0,
-                  carryMeters: 0,
-                  totalMeters: 0,
-                  flightTime: 0,
-                  settleTimer: 0,
-                  groundRollTime: 0,
-                };
-                setBallMovingUi(true);
-                setBallMotionState(shot.swing.clubId === 'PT' ? 'rolling' : 'airborne');
-                golfAudio.playStrike(
-                  shot.swing.clubId,
-                  shot.swing.powerPct,
-                  shot.swing.timingOffset,
-                );
-              }
-              return myId;
-            });
+    const client = new OmniUserClient({
+      onMessage: (msg) => {
+        if (msg.type === 'error') {
+          setOmniError(String(msg.message || 'OmniUser error'));
+        } else if (msg.type === 'joined') {
+          const pid = String(msg.playerId || '');
+          localPlayerIdRef.current = pid;
+          setLocalPlayerId(pid);
+          const r = msg.room as OmniUserRoomState;
+          setOmniRoom(r);
+          setOmniError(null);
+          const cid = r.courseIds[r.currentHoleIndex];
+          const c = allCoursesRef.current.find((x) => x.id === cid) ?? BUILTIN_COURSES[0];
+          setActiveCourseId(c.id);
+          resetToCourseTee(c, true);
+          setWeather(r.weather);
+          setWind(r.wind);
+        } else if (msg.type === 'room_state') {
+          const r = msg.room as OmniUserRoomState;
+          setOmniRoom((prev) => {
+            if (prev && prev.currentHoleIndex !== r.currentHoleIndex) {
+              const cid = r.courseIds[r.currentHoleIndex];
+              const c = allCoursesRef.current.find((x) => x.id === cid) ?? BUILTIN_COURSES[0];
+              setActiveCourseId(c.id);
+              resetToCourseTee(c, true);
+            }
+            return r;
+          });
+          setWeather(r.weather);
+          setWind(r.wind);
+        } else if (msg.type === 'shot_event') {
+          const shot = msg.shot as OmniUserShotEvent;
+          // If a remote OmniUser player shot, animate their ball live in 3D!
+          if (shot.playerId !== localPlayerIdRef.current) {
+            const startLie = sampleSurfaceType(
+              activeCourseRef.current,
+              shot.startPos.x,
+              shot.startPos.z,
+            );
+            const launch = computeLaunchFromSwing(shot.swing, startLie, shot.weather);
+            ballRef.current = {
+              x: shot.startPos.x,
+              y: shot.startPos.y,
+              z: shot.startPos.z,
+              vx: launch.vx,
+              vy: launch.vy,
+              vz: launch.vz,
+              backspinRpm: launch.backspinRpm,
+              sidespinRpm: launch.sidespinRpm,
+              isMoving: true,
+              isAirborne: shot.swing.clubId !== 'PT',
+              inCup: false,
+              inWater: false,
+              lie: startLie,
+              lastSafeX: shot.startPos.x,
+              lastSafeZ: shot.startPos.z,
+              trail: [{ ...shot.startPos }],
+              apexMeters: 0,
+              carryMeters: 0,
+              totalMeters: 0,
+              flightTime: 0,
+              settleTimer: 0,
+              groundRollTime: 0,
+            };
+            setBallMovingUi(true);
+            setBallMotionState(shot.swing.clubId === 'PT' ? 'rolling' : 'airborne');
+            golfAudio.playStrike(
+              shot.swing.clubId,
+              shot.swing.powerPct,
+              shot.swing.timingOffset,
+            );
           }
-        } catch {
-          // ignore
         }
-      };
-
-      ws.onclose = () => {
-        wsRef.current = null;
-      };
+      },
+      onDisconnect: () => {
+        // Automatic recovery on next send or leave cleanup
+      },
     });
-  }, [activeCourse, allCourses, resetToCourseTee]);
+
+    omniClientRef.current = client;
+    setOmniConnecting(true);
+    try {
+      await client.connect();
+      setOmniError(null);
+      return client;
+    } catch (err) {
+      omniClientRef.current = null;
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Unable to connect to OmniUser server.';
+      setOmniError(message);
+      throw err;
+    } finally {
+      setOmniConnecting(false);
+    }
+  }, [resetToCourseTee]);
+
+  useEffect(() => {
+    return () => {
+      omniClientRef.current?.close();
+      omniClientRef.current = null;
+    };
+  }, []);
 
   // Ref to track current shot origin & telemetry during live physics flight
   const activeShotRef = useRef<{
@@ -555,7 +572,8 @@ export default function App() {
         }
 
         // Water hazard penalty drop
-        if (ball.inWater) {
+        const hitWater = ball.inWater;
+        if (hitWater) {
           const dropX = ball.lastSafeX;
           const dropZ = ball.lastSafeZ;
           const dropY = sampleTerrainHeight(displayedCourse, dropX, dropZ);
@@ -571,7 +589,7 @@ export default function App() {
         }
 
         // Send authoritative OmniUser shot event if this was our local shot
-        if (activeShot?.isLocalShot && omniRoom && wsRef.current?.readyState === WebSocket.OPEN && finishedTelemetry) {
+        if (activeShot?.isLocalShot && omniRoom && omniClientRef.current && finishedTelemetry) {
           const shotPayload: OmniUserShotEvent = {
             playerId: localPlayerId || '',
             playerName: '',
@@ -585,10 +603,12 @@ export default function App() {
             endPos: { x: ball.x, y: ball.y, z: ball.z },
             endLie: ball.lie,
             inCup: ball.inCup,
-            inWater: ball.inWater,
+            inWater: hitWater,
             strokesAfter: strokes + 1,
           };
-          wsRef.current.send(JSON.stringify({ type: 'submit_shot', shot: shotPayload }));
+          omniClientRef.current.send({ type: 'submit_shot', shot: shotPayload }).catch(() => {
+            setOmniError('Failed to sync shot with OmniUser server.');
+          });
         }
         activeShotRef.current = null;
 
@@ -904,36 +924,39 @@ export default function App() {
         localPlayerId={localPlayerId}
         allCourses={allCourses}
         errorMsg={omniError}
+        isConnecting={omniConnecting}
         onCreateRoom={async (playerName, courseIds) => {
           try {
-            const ws = await ensureWebSocket();
-            ws.send(JSON.stringify({ type: 'create_room', playerName, courseIds }));
+            const client = await ensureOmniClient();
+            await client.send({ type: 'create_room', playerName, courseIds });
           } catch {
             // error already shown
           }
         }}
         onJoinRoom={async (code, playerName) => {
           try {
-            const ws = await ensureWebSocket();
-            ws.send(JSON.stringify({ type: 'join_room', code, playerName }));
+            const client = await ensureOmniClient();
+            await client.send({ type: 'join_room', code, playerName });
           } catch {
             // error already shown
           }
         }}
         onUpdateCourses={(courseIds) => {
-          wsRef.current?.send(JSON.stringify({ type: 'update_settings', courseIds }));
+          omniClientRef.current?.send({ type: 'update_settings', courseIds }).catch(() => {});
         }}
         onStartRound={() => {
-          wsRef.current?.send(JSON.stringify({ type: 'start_round' }));
+          omniClientRef.current?.send({ type: 'start_round' }).catch(() => {});
         }}
         onSendChat={(text) => {
-          wsRef.current?.send(JSON.stringify({ type: 'chat', text }));
+          omniClientRef.current?.send({ type: 'chat', text }).catch(() => {});
         }}
         onLeaveRoom={() => {
-          wsRef.current?.close();
-          wsRef.current = null;
+          omniClientRef.current?.close();
+          omniClientRef.current = null;
+          localPlayerIdRef.current = undefined;
           setOmniRoom(null);
           setLocalPlayerId(undefined);
+          setOmniError(null);
           resetToCourseTee(activeCourse);
         }}
       />
