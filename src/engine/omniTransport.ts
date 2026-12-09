@@ -1,4 +1,6 @@
-export type OmniTransportMode = 'ws' | 'http';
+import { OmniP2PSession } from './omniP2P';
+
+export type OmniTransportMode = 'ws' | 'http' | 'p2p';
 
 export interface OmniTransportHandlers {
   onMessage: (msg: Record<string, unknown>) => void;
@@ -17,9 +19,30 @@ function makeSessionId(): string {
   return `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+async function checkBackendAvailable(timeoutMs = 1800): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch('/api/health', {
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!res.ok) return false;
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.includes('application/json')) return false;
+    const data = (await res.json()) as { ok?: boolean };
+    return Boolean(data?.ok);
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export class OmniUserClient {
   private mode: OmniTransportMode | null = null;
   private ws: WebSocket | null = null;
+  private p2p: OmniP2PSession | null = null;
   private sessionId = makeSessionId();
   private eventSource: EventSource | null = null;
   private pollTimer: number | null = null;
@@ -41,6 +64,9 @@ export class OmniUserClient {
     if (this.mode === 'ws') {
       return this.ws?.readyState === WebSocket.OPEN;
     }
+    if (this.mode === 'p2p') {
+      return this.p2p !== null;
+    }
     return this.mode === 'http';
   }
 
@@ -54,21 +80,25 @@ export class OmniUserClient {
 
     this.closed = false;
     this.connectPromise = (async () => {
-      // 1. Try WebSocket primary transport with fast timeout
-      const wsOk = await this.tryConnectWebSocket(2200);
-      if (wsOk) {
-        this.mode = 'ws';
-        return 'ws';
-      }
+      // Fast check whether a full-stack backend server is mounted at /api/health
+      const hasBackend = await checkBackendAvailable(1800);
 
-      // 2. Fall back to HTTP + SSE + Poll transport (works across all proxies/iframes)
-      const httpOk = await this.tryConnectHttp();
-      if (httpOk) {
+      if (hasBackend) {
+        const wsOk = await this.tryConnectWebSocket(2000);
+        if (wsOk) {
+          this.mode = 'ws';
+          return 'ws';
+        }
+
+        this.startHttpEventStream();
         this.mode = 'http';
         return 'http';
       }
 
-      throw new Error('Unable to connect to OmniUser server.');
+      // Static deployment (no Express backend): seamlessly use serverless WebRTC P2P + BroadcastChannel
+      this.p2p = new OmniP2PSession(this.handlers.onMessage);
+      this.mode = 'p2p';
+      return 'p2p';
     })();
 
     try {
@@ -160,20 +190,6 @@ export class OmniUserClient {
     });
   }
 
-  private async tryConnectHttp(): Promise<boolean> {
-    try {
-      const res = await fetch('/api/health', { cache: 'no-store' });
-      if (!res.ok) return false;
-      const data = (await res.json()) as { ok?: boolean };
-      if (!data?.ok) return false;
-    } catch {
-      return false;
-    }
-
-    this.startHttpEventStream();
-    return true;
-  }
-
   private processSequencedEvents(events?: SequencedEvent[]) {
     if (!Array.isArray(events)) return;
     for (const ev of events) {
@@ -216,6 +232,8 @@ export class OmniUserClient {
           { cache: 'no-store' },
         );
         if (!res.ok) return;
+        const ct = res.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) return;
         const json = (await res.json()) as { events?: SequencedEvent[] };
         this.processSequencedEvents(json.events);
       } catch {
@@ -242,18 +260,23 @@ export class OmniUserClient {
       await this.connect();
     }
 
+    if (this.mode === 'p2p' && this.p2p) {
+      await this.p2p.send(message);
+      return;
+    }
+
     if (this.mode === 'ws' && this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(message));
       return;
     }
 
-    // HTTP action transport (also handles silent fallback if WS dropped mid-session)
     const res = await fetch('/api/omniuser/action', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sessionId: this.sessionId, message }),
     });
-    if (!res.ok) {
+    const ct = res.headers.get('content-type') || '';
+    if (!res.ok || !ct.includes('application/json')) {
       throw new Error('Unable to communicate with OmniUser server.');
     }
     const json = (await res.json()) as { events?: SequencedEvent[] };
@@ -264,6 +287,11 @@ export class OmniUserClient {
     this.closed = true;
     const prevMode = this.mode;
     this.mode = null;
+
+    if (this.p2p) {
+      this.p2p.close();
+      this.p2p = null;
+    }
 
     if (this.ws) {
       try {

@@ -183,7 +183,11 @@ export default function App() {
   // Sync custom courses with server on mount
   useEffect(() => {
     fetch('/api/courses')
-      .then((r) => r.json())
+      .then((r) => {
+        const ct = r.headers.get('content-type') || '';
+        if (!r.ok || !ct.includes('application/json')) return [];
+        return r.json();
+      })
       .then((serverCourses: CourseData[]) => {
         if (!Array.isArray(serverCourses) || serverCourses.length === 0) return;
         setCustomCourses((prev) => {

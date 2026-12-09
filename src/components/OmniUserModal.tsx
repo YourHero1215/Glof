@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Send, Users, X } from 'lucide-react';
 import { CourseData, OmniUserRoomState } from '../types/golf';
+import { discoverLocalOmniRooms } from '../engine/omniP2P';
 
 interface PublicRoomSummary {
   code: string;
@@ -51,13 +52,31 @@ export const OmniUserModal: React.FC<OmniUserModalProps> = ({
   useEffect(() => {
     if (!isOpen || room) return;
     let cancelled = false;
-    const loadRooms = () => {
-      fetch('/api/rooms', { cache: 'no-store' })
-        .then((r) => (r.ok ? r.json() : []))
-        .then((data) => {
-          if (!cancelled && Array.isArray(data)) setPublicRooms(data);
-        })
-        .catch(() => {});
+    const loadRooms = async () => {
+      const merged = new Map<string, PublicRoomSummary>();
+      try {
+        const res = await fetch('/api/rooms', { cache: 'no-store' });
+        const ct = res.headers.get('content-type') || '';
+        if (res.ok && ct.includes('application/json')) {
+          const data = (await res.json()) as PublicRoomSummary[];
+          if (Array.isArray(data)) {
+            data.forEach((r) => merged.set(r.code, r));
+          }
+        }
+      } catch {
+        // ignore when static
+      }
+      try {
+        const localRooms = await discoverLocalOmniRooms();
+        localRooms.forEach((r) => {
+          if (!merged.has(r.code)) merged.set(r.code, r);
+        });
+      } catch {
+        // ignore
+      }
+      if (!cancelled) {
+        setPublicRooms(Array.from(merged.values()));
+      }
     };
     loadRooms();
     const timer = window.setInterval(loadRooms, 4000);
